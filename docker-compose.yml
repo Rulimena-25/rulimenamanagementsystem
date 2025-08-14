@@ -1,0 +1,114 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: rms-postgres
+    environment:
+      POSTGRES_DB: rmsdb
+      POSTGRES_USER: rmsuser
+      POSTGRES_PASSWORD: rmspassword
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - rms-network
+    restart: unless-stopped
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: rms-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - rms-network
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+
+  # Backend API
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: rms-backend
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: rmsdb
+      DB_USER: rmsuser
+      DB_PASSWORD: rmspassword
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./backend/uploads:/app/uploads
+      - ./backend/recordings:/app/recordings
+      - ./backend/logs:/app/logs
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - rms-network
+    restart: unless-stopped
+
+  # Frontend
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    container_name: rms-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - rms-network
+    restart: unless-stopped
+
+  # Asterisk SIP Server
+  asterisk:
+    image: andrius/asterisk:18
+    container_name: rms-asterisk
+    ports:
+      - "5060:5060/udp"
+      - "10000-10099:10000-10099/udp"
+    volumes:
+      - ./asterisk/sip.conf:/etc/asterisk/sip.conf
+      - ./asterisk/extensions.conf:/etc/asterisk/extensions.conf
+      - asterisk_data:/var/lib/asterisk
+    networks:
+      - rms-network
+    restart: unless-stopped
+
+  # Analytics Dashboard (Optional)
+  analytics:
+    image: grafana/grafana:latest
+    container_name: rms-analytics
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+    ports:
+      - "3001:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+    networks:
+      - rms-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  asterisk_data:
+  grafana_data:
+
+networks:
+  rms-network:
+    driver: bridge
+
